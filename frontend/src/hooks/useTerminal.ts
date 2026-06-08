@@ -67,7 +67,17 @@ export function useTerminal(options: UseTerminalOptions = {}) {
     fitAddon.fit();
 
     terminal.onData((data) => options.onData?.(data));
-    terminal.onResize(({ cols, rows }) => options.onResize?.(cols, rows));
+    // Guard: ignore obviously-degenerate resize events. When the page is
+    // transitioning (panel reflow, tab unhide, container briefly collapsed)
+    // fit() can propose cols≈5; if we forward that to the PTY, the agent
+    // wraps every subsequent line at 5 columns and that wrapping is
+    // permanently baked into the scrollback. Anything under MIN_COLS is
+    // almost certainly a transient measurement, not a real terminal.
+    const MIN_COLS = 20;
+    terminal.onResize(({ cols, rows }) => {
+      if (cols < MIN_COLS) return;
+      options.onResize?.(cols, rows);
+    });
 
     // Track scroll position for scroll-to-bottom button and auto-scroll gating
     terminal.onScroll(() => {
@@ -98,6 +108,7 @@ export function useTerminal(options: UseTerminalOptions = {}) {
     let lastWidth = container.offsetWidth;
     let lastHeight = container.offsetHeight;
 
+    const MIN_FIT_WIDTH = 100; // px — below this, container is mid-transition or collapsed
     const resizeObserver = new ResizeObserver(() => {
       const w = container.offsetWidth;
       const h = container.offsetHeight;
@@ -107,6 +118,9 @@ export function useTerminal(options: UseTerminalOptions = {}) {
 
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
+        // Skip fit when the container is too small to produce a sensible
+        // measurement — prevents poisoning the PTY with tiny cols.
+        if (container.offsetWidth < MIN_FIT_WIDTH) return;
         fitAddon.fit();
       }, 50);
     });
@@ -118,9 +132,10 @@ export function useTerminal(options: UseTerminalOptions = {}) {
     // which triggers SIGWINCH and forces the app to repaint.
     // Skip when the terminal is focused (user is typing / agent awaiting input).
     const heartbeat = setInterval(() => {
+      if (container.offsetWidth < MIN_FIT_WIDTH) return;
       fitAddon.fit();
       const t = terminalRef.current;
-      if (t && t.cols > 2 && !container.contains(document.activeElement)) {
+      if (t && t.cols >= MIN_COLS && !container.contains(document.activeElement)) {
         options.onResize?.(t.cols - 1, t.rows);
         setTimeout(() => options.onResize?.(t.cols, t.rows), 80);
       }
@@ -171,9 +186,11 @@ export function useTerminal(options: UseTerminalOptions = {}) {
   }, []);
 
   const nudge = useCallback(() => {
+    const container = containerRef.current;
+    if (container && container.offsetWidth < 100) return;
+    fitAddonRef.current?.fit();
     const t = terminalRef.current;
-    if (t && t.cols > 2) {
-      fitAddonRef.current?.fit();
+    if (t && t.cols >= 20) {
       options.onResize?.(t.cols - 1, t.rows);
       setTimeout(() => options.onResize?.(t.cols, t.rows), 80);
     }

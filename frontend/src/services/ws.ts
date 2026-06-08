@@ -83,6 +83,12 @@ export class SessionWebSocket {
   }
 
   sendResize(cols: number, rows: number): void {
+    // Chokepoint: drop tiny/degenerate resize messages. They arise when the
+    // terminal container is briefly 0×0 (e.g. a background session sitting
+    // inside display:none, or mid-transition during panel/layout reflow). If
+    // we let them through, the PTY gets SIGWINCH at tiny cols and the agent
+    // bakes narrow-wrapped output into the scrollback forever.
+    if (cols < 20 || rows < 2) return;
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'resize', cols, rows }));
     }
