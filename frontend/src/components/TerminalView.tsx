@@ -123,6 +123,11 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     };
   }, [nudge]);
 
+  // (Removed speculative focus/visibility refit — was causing terminal.resize()
+  // to fire on every refocus, which could reflow the visible buffer narrow if
+  // fit() computed wrong cols. Keep this comment as a tombstone so we don't
+  // re-add it without evidence.)
+
   // Update terminal font size when prop changes
   useEffect(() => {
     setFontSize(fontSize);
