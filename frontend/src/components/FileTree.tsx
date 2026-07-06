@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { files as filesApi } from '../services/api';
+import { copyToClipboard } from '../utils/clipboard';
 
 interface FileTreeProps {
   sessionId: string;
@@ -15,29 +16,6 @@ interface TreeNode {
   children?: TreeNode[];
   loaded: boolean;
   expanded: boolean;
-}
-
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Fallback for non-HTTPS contexts
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      document.execCommand('copy');
-      return true;
-    } catch {
-      return false;
-    } finally {
-      document.body.removeChild(textarea);
-    }
-  }
 }
 
 export function FileTree({ sessionId, onFileSelect, refreshKey = 0 }: FileTreeProps) {
