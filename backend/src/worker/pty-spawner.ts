@@ -9,7 +9,6 @@ import {
   getTmuxSessionName,
   isTmuxSessionAlive,
   killTmuxSession,
-  cleanupOrphanedTmuxSessions,
 } from './tmux-utils.js';
 
 export interface PtyProcess {
@@ -519,12 +518,8 @@ export class PtySpawner extends EventEmitter {
   destroy(): void {
     logger.info({ count: this.processes.size }, 'destroying all pty processes');
 
-    // Track tmux session names we're killing so we can clean up orphans
-    const trackedTmuxNames = new Set<string>();
-
     for (const [sessionId, proc] of this.processes) {
       const tmuxName = getTmuxSessionName(sessionId);
-      trackedTmuxNames.add(tmuxName);
 
       // Kill the tmux session (kills Claude inside)
       killTmuxSession(tmuxName);
@@ -546,11 +541,12 @@ export class PtySpawner extends EventEmitter {
       this.cleanup(sessionId);
     }
 
-    // Clean up any orphaned c3-* tmux sessions not tracked by this instance
-    const orphansKilled = cleanupOrphanedTmuxSessions(trackedTmuxNames);
-    if (orphansKilled > 0) {
-      logger.info({ count: orphansKilled }, 'killed orphaned tmux sessions');
-    }
+    // NOTE: We deliberately do NOT kill "orphaned" c3-* tmux sessions here.
+    // tmux is a single machine-global server shared by every hub/agent
+    // instance (and the test suite). A blanket kill of untracked c3-* sessions
+    // meant a second or short-lived instance shutting down would terminate the
+    // live Claude sessions owned by another running hub. destroy() now only
+    // tears down the sessions this instance actually owns.
   }
 
   /** Check if a skill name belongs to an extension (auto-skill or custom symlink) */
