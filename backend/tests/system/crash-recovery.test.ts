@@ -120,7 +120,7 @@ describe('Crash Recovery System Tests', () => {
   });
 
   describe('clean shutdown lifecycle', () => {
-    it('clean shutdown marks sessions crashed for tmux recovery, then completed after failed recovery', () => {
+    it('clean shutdown marks sessions crashed, then respawns them on recovery', () => {
       // Phase 1: Hub running with active sessions
       repo.setHubStatus('running');
       const s1 = repo.createSession({ title: 'S1', workingDirectory: path.join(tmpDir, 'p1') });
@@ -132,34 +132,34 @@ describe('Crash Recovery System Tests', () => {
       expect(repo.getSession(s1.id)?.status).toBe('crashed');
       expect(repo.getSession(s2.id)?.status).toBe('crashed');
 
-      // Phase 3: Recovery attempt — no tmux available, sessions marked completed
+      // Phase 3: Recovery — old tmux is dead, so a fresh one is spawned for each
       ptySpawner.reattachSession = () => null;
-      sessionManager.recoverCrashedLocalSessions();
-      expect(repo.getSession(s1.id)?.status).toBe('completed');
-      expect(repo.getSession(s2.id)?.status).toBe('completed');
+      const recovered = sessionManager.recoverCrashedLocalSessions();
+      expect(recovered).toBe(2);
+      expect(repo.getSession(s1.id)?.status).toBe('active');
+      expect(repo.getSession(s2.id)?.status).toBe('active');
 
-      // Phase 4: Delete non-active
+      // Phase 4: Active (respawned) sessions are not cleaned up
       const deleted = repo.deleteNonActiveSessions();
-      expect(deleted).toBe(2);
+      expect(deleted).toBe(0);
 
-      // Phase 5: Verify empty dashboard
-      expect(repo.listSessions()).toHaveLength(0);
+      // Phase 5: Both sessions persist
+      expect(repo.listSessions()).toHaveLength(2);
       expect(repo.getHubStatus()).toBe('stopped');
     });
 
-    it('restart after clean shutdown shows no sessions after recovery', () => {
+    it('sessions persist across restart after clean shutdown', () => {
       // Phase 1: Full lifecycle — run, shutdown cleanly, restart
       repo.setHubStatus('running');
-      repo.createSession({ title: 'S1', workingDirectory: path.join(tmpDir, 'p1') });
+      const s1 = repo.createSession({ title: 'S1', workingDirectory: path.join(tmpDir, 'p1') });
 
       // Clean shutdown — sessions marked crashed for recovery
       repo.setHubStatus('stopped');
       sessionManager.resumeSessions(ptySpawner, false);
 
-      // Recovery attempt — no tmux, sessions completed
+      // Recovery — old tmux is dead, session is respawned
       ptySpawner.reattachSession = () => null;
       sessionManager.recoverCrashedLocalSessions();
-      repo.deleteNonActiveSessions();
 
       // Phase 2: Restart detection
       const wasCrash = repo.getHubStatus() === 'running';
@@ -168,9 +168,9 @@ describe('Crash Recovery System Tests', () => {
       // Set running again
       repo.setHubStatus('running');
 
-      // No sessions to recover
-      expect(repo.listSessions()).toHaveLength(0);
-      expect(repo.listSessions('crashed')).toHaveLength(0);
+      // Session was respawned and persists (no auto-cleanup)
+      expect(repo.listSessions()).toHaveLength(1);
+      expect(repo.getSession(s1.id)?.status).toBe('active');
     });
 
     it('hub_status=stopped preserved across restart', () => {
@@ -181,21 +181,38 @@ describe('Crash Recovery System Tests', () => {
   });
 
   describe('local crash recovery via tmux', () => {
-    it('recoverCrashedLocalSessions returns 0 when ptySpawner.reattachSession returns null', () => {
+    it('recoverCrashedLocalSessions respawns a fresh tmux when the old one is dead', () => {
       // Crash: mark sessions as crashed
       repo.setHubStatus('running');
       const s1 = repo.createSession({ title: 'Local 1', workingDirectory: path.join(tmpDir, 'p1') });
       sessionManager.resumeSessions(ptySpawner, true);
       expect(repo.getSession(s1.id)?.status).toBe('crashed');
 
-      // Mock reattachSession to return null (tmux dead)
+      // tmux is dead (reattach returns null) — recovery spawns a fresh one
       ptySpawner.reattachSession = () => null;
+
+      const recovered = sessionManager.recoverCrashedLocalSessions();
+      expect(recovered).toBe(1);
+
+      // Session is respawned and active again — no longer marked completed
+      expect(repo.getSession(s1.id)?.status).toBe('active');
+    });
+
+    it('recoverCrashedLocalSessions leaves the session crashed when the respawn fails', () => {
+      repo.setHubStatus('running');
+      const s1 = repo.createSession({ title: 'Local 1', workingDirectory: path.join(tmpDir, 'p1') });
+      sessionManager.resumeSessions(ptySpawner, true);
+      expect(repo.getSession(s1.id)?.status).toBe('crashed');
+
+      // tmux is dead AND spawning a fresh one fails
+      ptySpawner.reattachSession = () => null;
+      ptySpawner.spawn = () => { throw new Error('spawn failed'); };
 
       const recovered = sessionManager.recoverCrashedLocalSessions();
       expect(recovered).toBe(0);
 
-      // Session marked completed when tmux is dead (no longer left as crashed)
-      expect(repo.getSession(s1.id)?.status).toBe('completed');
+      // Session stays crashed for manual retry — not completed, not lost
+      expect(repo.getSession(s1.id)?.status).toBe('crashed');
     });
 
     it('recoverCrashedLocalSessions re-activates session when reattach succeeds', () => {
