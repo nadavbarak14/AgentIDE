@@ -533,14 +533,28 @@ export class SessionManager extends EventEmitter {
           log.info('successfully reattached to remote tmux session');
           recoveredCount++;
         } else {
-          // tmux session is dead — mark as completed
-          this.repo.completeSession(session.id, session.claudeSessionId);
-          log.info('remote tmux session is dead, marked as completed');
+          // tmux session is dead — spawn a fresh one on the remote worker.
+          // Skip --worktree on recovery (lost the original worktree path).
+          log.info({ hasClaudeSession: !!session.claudeSessionId }, 'remote tmux session is dead, spawning fresh tmux');
+          const worker = this.repo.getWorker(session.workerId!);
+          if (!worker) {
+            log.warn('remote worker not found, leaving session as crashed');
+            continue;
+          }
+          const userFlags = parseFlags(session.flags);
+          const args = session.claudeSessionId ? ['--resume', ...userFlags] : [...userFlags];
+          const enabledExtensions = this.repo.getSessionExtensions(session.id);
+          const freshPty = await this._remotePtyBridge.spawn(session.id, worker.id, session.workingDirectory, args, enabledExtensions);
+          this.activePtys.set(session.id, freshPty);
+          this.remoteSessions.add(session.id);
+          this.repo.activateSession(session.id, 0);
+          this.repo.setCrashRecoveredAt(session.id);
+          this.emit('session_activated', this.repo.getSession(session.id));
+          recoveredCount++;
         }
       } catch (err) {
-        // Worker unreachable or other error — mark as completed
-        log.warn({ err }, 'failed to recover remote session, marking as completed');
-        this.repo.completeSession(session.id, session.claudeSessionId);
+        // Worker unreachable or spawn failed — leave as crashed for manual retry
+        log.warn({ err }, 'failed to recover remote session — leaving as crashed (will retry on next restart)');
       }
     }
 
@@ -580,13 +594,24 @@ export class SessionManager extends EventEmitter {
           log.info('successfully reattached to local tmux session');
           recoveredCount++;
         } else {
-          // tmux session is dead — mark as completed
-          this.repo.completeSession(session.id, session.claudeSessionId);
-          log.info('local tmux session is dead, marked as completed');
+          // tmux session is dead — spawn a fresh one in the same working directory.
+          // Skip --worktree on recovery (the old worktree path is lost; we don't want
+          // to spawn a brand-new worktree each restart). Use --resume if we have a
+          // claude_session_id so the user can pick up the conversation.
+          log.info({ hasClaudeSession: !!session.claudeSessionId }, 'local tmux session is dead, spawning fresh tmux');
+          const userFlags = parseFlags(session.flags);
+          const args = session.claudeSessionId ? ['--resume', ...userFlags] : [...userFlags];
+          const enabledExtensions = this.repo.getSessionExtensions(session.id);
+          const freshPty = this.ptySpawner.spawn(session.id, session.workingDirectory, args, enabledExtensions);
+          this.activePtys.set(session.id, freshPty);
+          this.repo.activateSession(session.id, freshPty.pid);
+          this.repo.setCrashRecoveredAt(session.id);
+          this.emit('session_activated', this.repo.getSession(session.id));
+          recoveredCount++;
         }
       } catch (err) {
-        log.warn({ err }, 'failed to recover local session');
-        this.repo.completeSession(session.id, session.claudeSessionId);
+        log.warn({ err }, 'failed to recover local session — marking crashed (will retry on next restart)');
+        // Keep as 'crashed' so the user can manually decide rather than losing the session
       }
     }
 
