@@ -72,6 +72,37 @@ function checkBinary(binary, versionFlag) {
 }
 
 /**
+ * Ensure node-pty's prebuilt `spawn-helper` binary is executable.
+ *
+ * On macOS/Linux, node-pty ships a prebuilt `spawn-helper` under
+ * `prebuilds/<platform>-<arch>/`. Some install/packaging paths strip the
+ * execute bit off that file, after which every `pty.spawn` fails with
+ * "posix_spawnp failed." and no session can ever start. Re-assert +x here so
+ * this self-heals on install. No-op on Windows (no spawn-helper) or if the
+ * file is missing.
+ */
+function ensureSpawnHelperExecutable() {
+  if (process.platform === 'win32') return;
+  try {
+    const path = require('path');
+    const fs = require('fs');
+    const ptyPkg = require.resolve('node-pty/package.json');
+    const ptyRoot = path.dirname(ptyPkg);
+    const helper = path.join(
+      ptyRoot,
+      'prebuilds',
+      `${process.platform}-${process.arch}`,
+      'spawn-helper',
+    );
+    if (fs.existsSync(helper)) {
+      fs.chmodSync(helper, 0o755);
+    }
+  } catch {
+    // Best-effort — testNodePtySpawn() below still surfaces any real failure.
+  }
+}
+
+/**
  * Test that node-pty can actually spawn a process, not just load.
  * Returns { ok: true } or { ok: false, error: string }.
  */
@@ -113,6 +144,10 @@ try {
       }
     }
   }
+
+  // Self-heal: make sure node-pty's prebuilt spawn-helper is executable
+  // before we test spawning (a stripped +x bit → "posix_spawnp failed").
+  ensureSpawnHelperExecutable();
 
   // Test node-pty — not just loading, but actually spawning
   const ptyResult = testNodePtySpawn();
