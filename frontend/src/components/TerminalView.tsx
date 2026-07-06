@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useImperativeHandle, forwardRef } from 'react';
 import { useTerminal } from '../hooks/useTerminal';
 import { useWebSocket } from '../hooks/useWebSocket';
+import { copyToClipboard } from '../utils/clipboard';
 
 export interface TerminalViewHandle {
   sendInput: (data: string) => void;
@@ -146,17 +147,16 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   }, [sendInput]);
 
   // Copy: read the current xterm selection (populated by Shift+drag, which
-  // bypasses the app's mouse capture) and put it on the clipboard.
+  // bypasses the app's mouse capture) and put it on the clipboard. Uses the
+  // shared helper so it also works over plain HTTP (no navigator.clipboard).
   const [justCopied, setJustCopied] = useState(false);
   const copySelection = useCallback(async () => {
     const sel = terminalRef2.current?.getSelection() ?? '';
     if (!sel) return;
-    try {
-      await navigator.clipboard.writeText(sel);
+    const ok = await copyToClipboard(sel);
+    if (ok) {
       setJustCopied(true);
       setTimeout(() => setJustCopied(false), 1000);
-    } catch {
-      // clipboard write can fail (non-HTTPS / permission denied); silently no-op
     }
   }, [terminalRef2]);
 
