@@ -134,38 +134,31 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   }, [fontSize, setFontSize]);
 
 
-  // tmux copy-mode scroll state
-  const [inCopyMode, setInCopyMode] = useState(false);
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const enterCopyMode = useCallback(() => {
-    sendInput('\x02['); // Ctrl+B [ → tmux copy mode
-    setInCopyMode(true);
+  // Scroll: send PageUp/PageDown directly to the running program. tmux passes
+  // them through to Claude Code (or whatever TUI is running), which handles
+  // its own scroll — no tmux copy-mode dance, and Enter/typing still works.
+  const scrollUp = useCallback(() => {
+    sendInput('\x1b[5~'); // PageUp
   }, [sendInput]);
 
-  const scrollUp = useCallback(() => {
-    if (!inCopyMode) {
-      sendInput('\x02['); // enter copy mode first
-      setInCopyMode(true);
-      // Small delay to let tmux process the mode switch before sending PageUp
-      setTimeout(() => sendInput('\x1b[5~'), 50); // PageUp
-    } else {
-      sendInput('\x1b[5~'); // PageUp
-    }
-  }, [sendInput, inCopyMode]);
-
   const scrollDown = useCallback(() => {
-    if (inCopyMode) {
-      sendInput('\x1b[6~'); // PageDown
-    }
-  }, [sendInput, inCopyMode]);
+    sendInput('\x1b[6~'); // PageDown
+  }, [sendInput]);
 
-  const exitCopyMode = useCallback(() => {
-    if (inCopyMode) {
-      sendInput('q'); // exit tmux copy mode
-      setInCopyMode(false);
+  // Copy: read the current xterm selection (populated by Shift+drag, which
+  // bypasses the app's mouse capture) and put it on the clipboard.
+  const [justCopied, setJustCopied] = useState(false);
+  const copySelection = useCallback(async () => {
+    const sel = terminalRef2.current?.getSelection() ?? '';
+    if (!sel) return;
+    try {
+      await navigator.clipboard.writeText(sel);
+      setJustCopied(true);
+      setTimeout(() => setJustCopied(false), 1000);
+    } catch {
+      // clipboard write can fail (non-HTTPS / permission denied); silently no-op
     }
-  }, [sendInput, inCopyMode]);
+  }, [terminalRef2]);
 
   return (
     <div className="relative w-full h-full">
@@ -174,48 +167,47 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         className="w-full h-full overscroll-contain"
         style={{ backgroundColor: '#1a1b26' }}
       />
-      {/* Scroll controls — tmux copy-mode based.
+      {/* Controls: scroll (PageUp/PageDown → Claude Code), copy selection, refresh.
           Sized for touch on mobile (min 44px tap targets). */}
       <div className="absolute top-1 right-1 z-10 flex gap-1">
-        {inCopyMode ? (
-          <>
-            <button
-              onClick={scrollUp}
-              title="Scroll up (Page Up)"
-              className="p-2 md:p-1 rounded-lg md:rounded bg-blue-600/90 hover:bg-blue-500 active:bg-blue-400 text-white transition-colors shadow-lg md:shadow-none"
-            >
-              <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 3v10M4 7l4-4 4 4" />
-              </svg>
-            </button>
-            <button
-              onClick={scrollDown}
-              title="Scroll down (Page Down)"
-              className="p-2 md:p-1 rounded-lg md:rounded bg-blue-600/90 hover:bg-blue-500 active:bg-blue-400 text-white transition-colors shadow-lg md:shadow-none"
-            >
-              <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 13V3M4 9l4 4 4-4" />
-              </svg>
-            </button>
-            <button
-              onClick={exitCopyMode}
-              title="Exit scroll mode"
-              className="p-2 md:p-1 rounded-lg md:rounded bg-amber-600/90 hover:bg-amber-500 active:bg-amber-400 text-white text-sm md:text-xs font-bold transition-colors shadow-lg md:shadow-none"
-            >
-              ×
-            </button>
-          </>
-        ) : (
-          <button
-            onClick={scrollUp}
-            title="Scroll history (tmux copy mode)"
-            className="p-2 md:p-1 rounded-lg md:rounded bg-gray-800/80 hover:bg-gray-700 active:bg-gray-600 text-gray-400 hover:text-gray-200 transition-colors"
-          >
-            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M8 3v10M4 7l4-4 4 4" />
+        <button
+          onClick={scrollUp}
+          title="Scroll up (Page Up)"
+          className="p-2 md:p-1 rounded-lg md:rounded bg-gray-800/80 hover:bg-gray-700 active:bg-gray-600 text-gray-400 hover:text-gray-200 transition-colors"
+        >
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3v10M4 7l4-4 4 4" />
+          </svg>
+        </button>
+        <button
+          onClick={scrollDown}
+          title="Scroll down (Page Down)"
+          className="p-2 md:p-1 rounded-lg md:rounded bg-gray-800/80 hover:bg-gray-700 active:bg-gray-600 text-gray-400 hover:text-gray-200 transition-colors"
+        >
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 13V3M4 9l4 4 4-4" />
+          </svg>
+        </button>
+        <button
+          onClick={copySelection}
+          title="Copy selected text (hold Shift and drag to select)"
+          className={`p-2 md:p-1 rounded-lg md:rounded transition-colors ${
+            justCopied
+              ? 'bg-green-600/90 text-white'
+              : 'bg-gray-800/80 hover:bg-gray-700 active:bg-gray-600 text-gray-400 hover:text-gray-200'
+          }`}
+        >
+          {justCopied ? (
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 8l3 3 7-7" />
             </svg>
-          </button>
-        )}
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="5" y="5" width="8" height="8" rx="1.5" />
+              <path d="M3 10.5V4a1 1 0 0 1 1-1h6.5" />
+            </svg>
+          )}
+        </button>
         <button
           onClick={() => nudge()}
           title="Refresh terminal view"
