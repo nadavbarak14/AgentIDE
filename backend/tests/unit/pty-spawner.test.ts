@@ -192,6 +192,32 @@ describe('PtySpawner — reattachSession', () => {
   });
 });
 
+describe('PtySpawner — destroy() isolation', () => {
+  it('kills only its own tracked tmux session, never a global c3-* orphan sweep', async () => {
+    const originalExistsSync = fs.existsSync;
+    vi.spyOn(fs, 'existsSync').mockImplementation((p: fs.PathLike) => {
+      const s = String(p);
+      if (s.includes('.claude-skills/skills')) return false;
+      return originalExistsSync(p);
+    });
+
+    const { killTmuxSession, cleanupOrphanedTmuxSessions } = await import('../../src/worker/tmux-utils.js');
+    vi.mocked(killTmuxSession).mockClear();
+    vi.mocked(cleanupOrphanedTmuxSessions).mockClear();
+
+    const spawner = new PtySpawner({ scrollbackDir: '/tmp/c3-test-scrollback' });
+    spawner.spawn('destroy-test-session', '/tmp/work');
+
+    spawner.destroy();
+
+    // Its own session's tmux is torn down (getTmuxSessionName → c3-<first8>)
+    expect(vi.mocked(killTmuxSession)).toHaveBeenCalledWith('c3-destroy-');
+    // But destroy() must NOT blanket-kill untracked c3-* sessions — doing so
+    // would terminate live sessions owned by another hub sharing the tmux server.
+    expect(vi.mocked(cleanupOrphanedTmuxSessions)).not.toHaveBeenCalled();
+  });
+});
+
 describe('PtySpawner — per-session skill injection', () => {
   it('copies skills to session working directory when bundled skills exist', () => {
     const originalExistsSync = fs.existsSync;
