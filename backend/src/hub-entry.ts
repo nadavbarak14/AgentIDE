@@ -106,12 +106,8 @@ export async function startHub(options: HubOptions = {}): Promise<HubResult> {
     logger.warn('crash detected: hub_status was "running" from previous session');
   }
 
-  // Clean up sessions that completed/failed more than 7 days ago.
-  // Recent completed/failed sessions are preserved for user reference.
-  const cleanedUp = repo.cleanupStaleSessions(7);
-  if (cleanedUp > 0) {
-    logger.info({ count: cleanedUp }, 'cleaned up sessions older than 7 days on startup');
-  }
+  // Auto-cleanup of old completed sessions is disabled — sessions persist until
+  // the user removes them manually.
 
   // Set hub_status to 'running' before processing sessions
   repo.setHubStatus('running');
