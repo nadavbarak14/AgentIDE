@@ -3,11 +3,33 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { ClipboardAddon } from '@xterm/addon-clipboard';
 import '@xterm/xterm/css/xterm.css';
+import { copyToClipboard } from '../utils/clipboard';
 
 interface UseTerminalOptions {
   onData?: (data: string) => void;
   onResize?: (cols: number, rows: number) => void;
 }
+
+// Clipboard provider for xterm's OSC 52 handler. A program on the (cloud)
+// machine can emit `ESC ] 52 ; c ; <base64> BEL` to set THIS browser's
+// clipboard — the standard remote→local clipboard bridge. xterm's default
+// provider uses navigator.clipboard, which is undefined over plain HTTP, so
+// the forward silently fails. This provider routes through copyToClipboard,
+// which falls back to execCommand and therefore works over HTTP too.
+const httpSafeClipboardProvider = {
+  async readText(selection: 'c' | 'p'): Promise<string> {
+    if (selection !== 'c' || !navigator.clipboard?.readText) return '';
+    try {
+      return await navigator.clipboard.readText();
+    } catch {
+      return '';
+    }
+  },
+  async writeText(selection: 'c' | 'p', text: string): Promise<void> {
+    if (selection !== 'c') return;
+    await copyToClipboard(text);
+  },
+};
 
 export function useTerminal(options: UseTerminalOptions = {}) {
   const terminalRef = useRef<Terminal | null>(null);
@@ -39,12 +61,18 @@ export function useTerminal(options: UseTerminalOptions = {}) {
       scrollback: 10000,
       convertEol: true,
       allowProposedApi: true,
+      // Let users force a text selection even while the running app (Claude
+      // Code) has mouse reporting on. On macOS the modifier is Option/Alt
+      // (this flag is required for it); on Windows/Linux it's Shift.
+      macOptionClickForcesSelection: true,
     });
 
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
 
-    const clipboardAddon = new ClipboardAddon();
+    // Pass the HTTP-safe provider so OSC 52 clipboard forwarding reaches the
+    // local browser clipboard even when served over plain HTTP.
+    const clipboardAddon = new ClipboardAddon(undefined, httpSafeClipboardProvider);
     terminal.loadAddon(clipboardAddon);
 
     // Let certain key combos pass through xterm to global handlers.
