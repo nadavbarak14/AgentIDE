@@ -146,19 +146,35 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     sendInput('\x1b[6~'); // PageDown
   }, [sendInput]);
 
-  // Copy: read the current xterm selection (populated by Shift+drag, which
-  // bypasses the app's mouse capture) and put it on the clipboard. Uses the
-  // shared helper so it also works over plain HTTP (no navigator.clipboard).
+  // Copy the current xterm selection to the LOCAL clipboard. The selection is
+  // made by holding Shift (Win/Linux) or Option (Mac) and dragging, which
+  // bypasses Claude Code's mouse capture. Uses the shared helper so it works
+  // over plain HTTP (where navigator.clipboard is undefined).
   const [justCopied, setJustCopied] = useState(false);
   const copySelection = useCallback(async () => {
     const sel = terminalRef2.current?.getSelection() ?? '';
-    if (!sel) return;
+    if (!sel) return false;
     const ok = await copyToClipboard(sel);
     if (ok) {
       setJustCopied(true);
       setTimeout(() => setJustCopied(false), 1000);
     }
+    return ok;
   }, [terminalRef2]);
+
+  // Copy-on-release: grab the selection the instant the drag ends, before
+  // Claude Code's next repaint clears it. This is what makes selecting-then-
+  // copying reliable with a mouse-capturing TUI — no trip to a button needed.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onMouseUp = () => {
+      // Defer a tick so xterm finalizes the selection first.
+      setTimeout(() => { void copySelection(); }, 0);
+    };
+    el.addEventListener('mouseup', onMouseUp);
+    return () => el.removeEventListener('mouseup', onMouseUp);
+  }, [copySelection]);
 
   return (
     <div className="relative w-full h-full">
@@ -190,7 +206,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         </button>
         <button
           onClick={copySelection}
-          title="Copy selected text (hold Shift and drag to select)"
+          title="Copy selection — hold Shift (Windows/Linux) or Option (Mac) and drag to select; it also auto-copies on release"
           className={`p-2 md:p-1 rounded-lg md:rounded transition-colors ${
             justCopied
               ? 'bg-green-600/90 text-white'
